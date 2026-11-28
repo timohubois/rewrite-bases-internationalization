@@ -83,29 +83,10 @@ class RewriteBaseLocalizer
         unset($wp_rewrite->author_structure, $wp_rewrite->search_structure, $wp_rewrite->comment_feed_structure);
 
         $fingerprint = hash('sha256', self::RUNTIME_SCHEMA_VERSION . ':' . wp_json_encode($effectiveBases));
-        if (get_option(self::RUNTIME_BASES_FINGERPRINT_OPTION) !== $fingerprint && $this->invalidateRewriteRules()) {
+        // If Core cannot confirm deletion, leave the fingerprint unchanged so the next request can retry.
+        if (get_option(self::RUNTIME_BASES_FINGERPRINT_OPTION) !== $fingerprint && delete_option('rewrite_rules')) {
             update_option(self::RUNTIME_BASES_FINGERPRINT_OPTION, $fingerprint);
         }
-    }
-
-    /**
-     * Confirm stale rewrite rules were removed or did not exist.
-     */
-    private function invalidateRewriteRules(): bool
-    {
-        global $wpdb;
-
-        if (delete_option('rewrite_rules')) {
-            return true;
-        }
-
-        // Core can cache the option as missing even when the database delete fails.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Check the database, not the option cache.
-        $optionId = $wpdb->get_var(
-            $wpdb->prepare("SELECT option_id FROM $wpdb->options WHERE option_name = %s", 'rewrite_rules')
-        );
-
-        return $optionId === null && $wpdb->last_error === '';
     }
 
     /**

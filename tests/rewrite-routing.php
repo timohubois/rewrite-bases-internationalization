@@ -73,6 +73,18 @@ try {
     $localizer->updateRewriteBases();
     expectRouting(get_option('rewrite_rules') === $newRules, 'An unchanged base must keep the persisted rules.');
 
+    // If Core has no rules to delete, keep the refresh pending until it can be confirmed.
+    $fingerprint = get_option($fingerprintOption);
+    delete_option('rewrite_rules');
+    update_option($authorOption, 'writers');
+    $localizer->updateRewriteBases();
+    expectRouting(get_option($fingerprintOption) === $fingerprint, 'Missing rules must leave the refresh pending.');
+    $link = get_author_posts_url(123, 'qa-author');
+    expectRouting(matchesAuthor($link), 'Core must build the missing rules using the current base.');
+    $localizer->updateRewriteBases();
+    expectRouting(get_option($fingerprintOption) !== $fingerprint, 'The retry must record the new fingerprint.');
+    expectRouting(matchesAuthor($link), 'The link must still route after the retry.');
+
     // Published versions treated a stored zero as the default, not as a custom base.
     update_option($pageOption, '0');
     $localizer->updateRewriteBases();
