@@ -137,13 +137,11 @@ class RewriteBaseLocalizer
             return;
         }
 
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The value is type-checked and verified below.
-        $nonceValue = wp_unslash($_POST[self::NONCE_NAME]);
-        if (!is_string($nonceValue)) {
+        if (!is_string($_POST[self::NONCE_NAME])) {
             return;
         }
 
-        $nonce = sanitize_text_field($nonceValue);
+        $nonce = sanitize_text_field(wp_unslash($_POST[self::NONCE_NAME]));
         if (!wp_verify_nonce($nonce, self::NONCE_ACTION)) {
             return;
         }

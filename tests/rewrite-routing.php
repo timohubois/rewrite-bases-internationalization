@@ -11,7 +11,6 @@ if (PHP_SAPI !== 'cli' || !isset($argv[1]) || basename($argv[1]) !== 'wp-load.ph
 }
 
 // Set request state before booting Core.
-// phpcs:disable WordPress.Security.ValidatedSanitizedInput -- Fixed local CLI request values.
 $_SERVER['HTTP_HOST'] = '127.0.0.1';
 $_SERVER['REQUEST_URI'] = '/';
 $_SERVER['PHP_SELF'] = '/index.php';
