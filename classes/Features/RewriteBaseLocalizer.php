@@ -162,28 +162,19 @@ class RewriteBaseLocalizer
                 return;
             }
 
-            if ($this->isBlankInput($postedValue)) {
+            if (preg_match('/\A\s*\z/u', $postedValue) === 1) {
                 $submittedValues[$optionName] = null;
                 continue;
             }
 
             $inputValue = sanitize_title($postedValue);
-            if ($inputValue === '0') {
-                // Published versions treated this slug as an empty base.
-                $submittedValues[$optionName] = null;
-                continue;
-            }
-
-            if (
-                !is_string($inputValue)
-                || $inputValue === ''
-                || $this->deriveRuntimeBase($inputValue) === false
-            ) {
+            if ($inputValue !== '0' && $this->deriveRuntimeBase($inputValue) === false) {
                 $this->addInvalidSettingsError();
                 return;
             }
 
-            $submittedValues[$optionName] = $inputValue;
+            // Published versions treated '0' as an empty base.
+            $submittedValues[$optionName] = $inputValue === '0' ? null : $inputValue;
         }
 
         foreach ($submittedValues as $optionName => $inputValue) {
@@ -215,17 +206,6 @@ class RewriteBaseLocalizer
     }
 
     /**
-     * Determine whether a submitted value contains only whitespace.
-     *
-     * @param string $value Submitted value.
-     * @return bool Whether the value is blank.
-     */
-    private function isBlankInput(string $value): bool
-    {
-        return $value === '' || preg_match('/\A\s*\z/u', $value) === 1;
-    }
-
-    /**
      * Decode and validate a stored rewrite base for use by WP_Rewrite.
      *
      * @param mixed $candidate Stored rewrite base candidate.
@@ -233,23 +213,13 @@ class RewriteBaseLocalizer
      */
     private function deriveRuntimeBase(mixed $candidate): string|false
     {
-        if (!is_string($candidate) || $candidate === '' || strlen($candidate) > 200) {
-            return false;
-        }
-
-        if (preg_match('/%(?![0-9A-Fa-f]{2})/', $candidate) === 1) {
+        if (!is_string($candidate) || strlen($candidate) > 200) {
             return false;
         }
 
         $decoded = rawurldecode($candidate);
-        if (
-            $decoded === ''
-            || $decoded === '0'
-            || preg_match('//u', $decoded) !== 1
-            || str_contains($decoded, '%')
-            || preg_match('/[\p{C}\p{Z}]/u', $decoded) === 1
-            || preg_match('/[\x00-\x2C\x2E-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\x7F]/', $decoded) === 1
-        ) {
+        // Allow ASCII slug characters and non-ASCII characters other than separators and controls.
+        if ($decoded === '0' || preg_match('/\A(?:[a-zA-Z0-9_-]|[^\x00-\x7F\p{C}\p{Z}])+\z/u', $decoded) !== 1) {
             return false;
         }
 
@@ -264,7 +234,7 @@ class RewriteBaseLocalizer
     private function registerSettingField(string $key): void
     {
         $optionName = self::OPTION_PREFIX . $key . '_base';
-        $label = $this->getFieldLabel($key);
+        $label = ucfirst($key) . ' Base';
 
         register_setting(
             'permalink',
@@ -317,7 +287,6 @@ class RewriteBaseLocalizer
         $default = $this->getDefaultValue($key);
         $invalidCustom = !in_array($value, [false, '', '0'], true) && $this->deriveRuntimeBase($value) === false;
         $descriptionId = $optionName . '-description';
-        $warningId = $optionName . '-warning';
 
         $prefix = home_url('/' . $wp_rewrite->root);
         if ($key === 'author') {
@@ -332,9 +301,7 @@ class RewriteBaseLocalizer
             . '" value="' . esc_attr(is_string($value) ? $value : '')
             . '" placeholder="' . esc_attr($default['value']) . '"';
         if ($invalidCustom) {
-            echo ' aria-invalid="true" aria-describedby="' . esc_attr($descriptionId . ' ' . $warningId) . '"';
-        } else {
-            echo ' aria-describedby="' . esc_attr($descriptionId) . '"';
+            echo ' aria-invalid="true" aria-describedby="' . esc_attr($descriptionId) . '"';
         }
         echo '>';
 
@@ -366,21 +333,11 @@ class RewriteBaseLocalizer
             '<code>' . esc_html($default['original']) . '</code>',
             '<strong>' . esc_html($default['source']) . '</strong>',
         );
-        echo '</p>';
-
         if ($invalidCustom) {
-            echo '<div class="notice notice-warning inline"><p id="' . esc_attr($warningId) . '">';
-            printf(
-                /* translators: 1: Rewrite base field label, 2: Effective fallback value. */
-                esc_html__(
-                    'The stored value for %1$s is invalid. The effective fallback is "%2$s".',
-                    'rewrite-bases-internationalization'
-                ),
-                esc_html($this->getFieldLabel($key)),
-                esc_html($default['value'])
-            );
-            echo '</p></div>';
+            echo ' ';
+            esc_html_e('Invalid stored base. Using the default above.', 'rewrite-bases-internationalization');
         }
+        echo '</p>';
     }
 
     /**
@@ -392,25 +349,6 @@ class RewriteBaseLocalizer
     private function getOption(string $key): mixed
     {
         return get_option(self::OPTION_PREFIX . $key . '_base');
-    }
-
-    /**
-     * Get the localized field label.
-     *
-     * @param string $key Rewrite base key.
-     * @return string Localized field label.
-     */
-    private function getFieldLabel(string $key): string
-    {
-        $labels = [
-            'author' => __('Author Base', 'rewrite-bases-internationalization'),
-            'search' => __('Search Base', 'rewrite-bases-internationalization'),
-            'comments' => __('Comments Base', 'rewrite-bases-internationalization'),
-            'comment-page' => __('Comment Page Base', 'rewrite-bases-internationalization'),
-            'page' => __('Page Base', 'rewrite-bases-internationalization')
-        ];
-
-        return $labels[$key];
     }
 
     public function deleteOptions(): void
