@@ -39,20 +39,8 @@ if (!file_exists(plugin_dir_path(REWRITE_BASES_INTERNATIONALIZATION_PLUGIN_FILE)
         }
 
         $relativeClass = substr($className, $length);
-        $classSegments = explode('\\', $relativeClass);
-        foreach ($classSegments as $classSegment) {
-            if (preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $classSegment) !== 1) {
-                return;
-            }
-        }
-
-        $baseDir = realpath($baseDir);
-        if ($baseDir === false) {
-            return;
-        }
-
-        $file = realpath($baseDir . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $classSegments) . '.php');
-        if ($file !== false && is_file($file) && str_starts_with($file, $baseDir . DIRECTORY_SEPARATOR)) {
+        $file = $baseDir . str_replace('\\', '/', $relativeClass) . '.php';
+        if (file_exists($file)) {
             require $file;
         }
     });
