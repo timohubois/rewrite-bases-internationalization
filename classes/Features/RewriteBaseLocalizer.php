@@ -7,6 +7,8 @@ defined('ABSPATH') || exit;
 class RewriteBaseLocalizer
 {
     private const OPTION_PREFIX = 'rewrite-bases-internationalization_rewrite_bases_';
+    private const RUNTIME_SCHEMA_OPTION = 'rewrite-bases-internationalization_runtime_schema';
+    private const RUNTIME_SCHEMA_VERSION = '1';
     private const NONCE_ACTION = 'rewrite-bases-internationalization_update_option';
     private const NONCE_NAME = 'rewrite-bases-internationalization_nonce';
 
@@ -29,6 +31,13 @@ class RewriteBaseLocalizer
      * @var array
      */
     private array $defaults = [];
+
+    /**
+     * Effective base metadata calculated once in this request.
+     *
+     * @var array
+     */
+    private array $resolutions = [];
 
     private static ?self $instance = null;
 
@@ -71,15 +80,19 @@ class RewriteBaseLocalizer
     {
         global $wp_rewrite;
 
+        $this->resolutions = [];
         foreach ($this->bases as $key => $base) {
-            $optionValue = $this->getOption($key);
-            $wp_rewrite->{$base} = $optionValue === false || $optionValue === ''
-                ? $this->getDefaultValue($key)['value']
-                : $optionValue;
+            $wp_rewrite->{$base} = $this->getResolution($key)['value'];
         }
 
         // Recompute Core's cached structures from the current bases.
         unset($wp_rewrite->author_structure, $wp_rewrite->search_structure, $wp_rewrite->comment_feed_structure);
+
+        if (get_option(self::RUNTIME_SCHEMA_OPTION) !== self::RUNTIME_SCHEMA_VERSION) {
+            // The marker must only describe rules after the stale rules have been invalidated.
+            delete_option('rewrite_rules');
+            update_option(self::RUNTIME_SCHEMA_OPTION, self::RUNTIME_SCHEMA_VERSION);
+        }
     }
 
     /**
@@ -175,8 +188,17 @@ class RewriteBaseLocalizer
                 return;
             }
 
+            if ($this->isBlankInput($postedValue)) {
+                $submittedValues[$optionName] = null;
+                continue;
+            }
+
             $inputValue = sanitize_title($postedValue);
-            if (!is_string($inputValue)) {
+            if (
+                !is_string($inputValue)
+                || $inputValue === ''
+                || $this->deriveRuntimeBase($inputValue) === false
+            ) {
                 $this->addInvalidSettingsError();
                 return;
             }
@@ -185,7 +207,7 @@ class RewriteBaseLocalizer
         }
 
         foreach ($submittedValues as $optionName => $inputValue) {
-            if ($inputValue === '') {
+            if ($inputValue === null) {
                 delete_option($optionName);
                 continue;
             }
@@ -205,8 +227,52 @@ class RewriteBaseLocalizer
         add_settings_error(
             self::OPTION_PREFIX . 'rewrite_bases',
             self::OPTION_PREFIX . 'invalid_value',
-            __('Invalid value.', 'default')
+            __(
+                'Rewrite base settings were not saved because one or more values are invalid.',
+                'rewrite-bases-internationalization'
+            )
         );
+    }
+
+    /**
+     * Determine whether a submitted value contains only whitespace.
+     *
+     * @param string $value Submitted value.
+     * @return bool Whether the value is blank.
+     */
+    private function isBlankInput(string $value): bool
+    {
+        return $value === '' || preg_match('/\A\s*\z/u', $value) === 1;
+    }
+
+    /**
+     * Decode and validate a stored rewrite base for use by WP_Rewrite.
+     *
+     * @param mixed $candidate Stored rewrite base candidate.
+     * @return string|false Decoded runtime base, or false when invalid.
+     */
+    private function deriveRuntimeBase(mixed $candidate): string|false
+    {
+        if (!is_string($candidate) || $candidate === '' || strlen($candidate) > 200) {
+            return false;
+        }
+
+        if (preg_match('/%(?![0-9A-Fa-f]{2})/', $candidate) === 1) {
+            return false;
+        }
+
+        $decoded = rawurldecode($candidate);
+        if (
+            $decoded === ''
+            || preg_match('//u', $decoded) !== 1
+            || str_contains($decoded, '%')
+            || preg_match('/[\p{C}\p{Z}]/u', $decoded) === 1
+            || preg_match('/[\x00-\x2C\x2E-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\x7F]/', $decoded) === 1
+        ) {
+            return false;
+        }
+
+        return $decoded;
     }
 
     /**
@@ -217,7 +283,7 @@ class RewriteBaseLocalizer
     private function registerSettingField(string $key): void
     {
         $optionName = self::OPTION_PREFIX . $key . '_base';
-        $label = ucfirst($key) . ' Base';
+        $label = $this->getFieldLabel($key);
 
         register_setting(
             'permalink',
@@ -266,8 +332,10 @@ class RewriteBaseLocalizer
 
         $optionName = $args['label_for'];
         $key = $args['key'];
-        $value = $this->getOption($key);
-        $default = $this->getDefaultValue($key);
+        $resolution = $this->getResolution($key);
+        $default = $resolution['default'];
+        $descriptionId = $optionName . '-description';
+        $warningId = $optionName . '-warning';
 
         $prefix = home_url('/' . $wp_rewrite->root);
         if ($key === 'author') {
@@ -279,8 +347,14 @@ class RewriteBaseLocalizer
 
         echo '<input type="text" id="' . esc_attr($optionName)
             . '" name="' . esc_attr($optionName)
-            . '" value="' . esc_attr($value)
-            . '" placeholder="' . esc_attr($default['value']) . '">';
+            . '" value="' . esc_attr($resolution['stored'])
+            . '" placeholder="' . esc_attr($default['value']) . '"';
+        if ($resolution['invalid_custom']) {
+            echo ' aria-invalid="true" aria-describedby="' . esc_attr($descriptionId . ' ' . $warningId) . '"';
+        } else {
+            echo ' aria-describedby="' . esc_attr($descriptionId) . '"';
+        }
+        echo '>';
 
         if ($key === 'page') {
             echo '<code>/2/</code>';
@@ -294,7 +368,7 @@ class RewriteBaseLocalizer
             echo '<code>/</code>';
         }
 
-        echo '<p class="description">';
+        echo '<p id="' . esc_attr($descriptionId) . '" class="description">';
         /* translators: 1: WordPress Core default value, 2: Internationalized value,
          * 3: Internationalized value (translation), 4: Original value, 5: Translation source
          */
@@ -311,20 +385,77 @@ class RewriteBaseLocalizer
             '<strong>' . esc_html($default['source']) . '</strong>',
         );
         echo '</p>';
+
+        if ($resolution['invalid_custom']) {
+            echo '<div class="notice notice-warning inline"><p id="' . esc_attr($warningId) . '">';
+            printf(
+                /* translators: 1: Rewrite base field label, 2: Effective fallback value. */
+                esc_html__(
+                    'The stored value for %1$s is invalid. The effective fallback is "%2$s".',
+                    'rewrite-bases-internationalization'
+                ),
+                esc_html($this->getFieldLabel($key)),
+                esc_html($resolution['value'])
+            );
+            echo '</p></div>';
+        }
     }
 
     /**
-     * Get the option value for a specific key.
+     * Resolve a custom base and its translated and native fallbacks.
      *
-     * @param string $key The key for the option.
-     * @return string|false The option value or false if not set or malformed.
+     * @param string $key Rewrite base key.
+     * @return array Resolution metadata.
      */
-    private function getOption(string $key): string|false
+    private function getResolution(string $key): array
     {
-        $optionName = self::OPTION_PREFIX . $key . '_base';
-        $optionValue = get_option($optionName);
+        if (isset($this->resolutions[$key])) {
+            return $this->resolutions[$key];
+        }
 
-        return is_string($optionValue) ? $optionValue : false;
+        $optionName = self::OPTION_PREFIX . $key . '_base';
+        $missing = new \stdClass();
+        $stored = get_option($optionName, $missing);
+        $invalidCustom = false;
+        $runtime = false;
+
+        if ($stored !== $missing && $stored !== '') {
+            $runtime = $this->deriveRuntimeBase($stored);
+            $invalidCustom = $runtime === false;
+        }
+
+        $default = $this->getDefaultValue($key);
+        if ($runtime === false) {
+            $runtime = $default['value'];
+        }
+
+        $this->resolutions[$key] = [
+            'value' => $runtime,
+            'stored' => is_string($stored) ? $stored : '',
+            'invalid_custom' => $invalidCustom,
+            'default' => $default
+        ];
+
+        return $this->resolutions[$key];
+    }
+
+    /**
+     * Get the localized field label.
+     *
+     * @param string $key Rewrite base key.
+     * @return string Localized field label.
+     */
+    private function getFieldLabel(string $key): string
+    {
+        $labels = [
+            'author' => __('Author Base', 'rewrite-bases-internationalization'),
+            'search' => __('Search Base', 'rewrite-bases-internationalization'),
+            'comments' => __('Comments Base', 'rewrite-bases-internationalization'),
+            'comment-page' => __('Comment Page Base', 'rewrite-bases-internationalization'),
+            'page' => __('Page Base', 'rewrite-bases-internationalization')
+        ];
+
+        return $labels[$key];
     }
 
     public function deleteOptions(): void
@@ -332,6 +463,8 @@ class RewriteBaseLocalizer
         foreach ($this->bases as $key => $base) {
             delete_option(self::OPTION_PREFIX . $key . '_base');
         }
+
+        delete_option(self::RUNTIME_SCHEMA_OPTION);
     }
 
     /**
@@ -364,8 +497,10 @@ class RewriteBaseLocalizer
 
             $defaults = [];
             foreach ($labels as $baseKey => $translated) {
+                $candidate = $baseKey === 'comment-page' ? $translated : sanitize_title($translated);
+                $runtime = $this->deriveRuntimeBase($candidate);
                 $defaults[$baseKey] = [
-                    'value' => $baseKey === 'comment-page' ? $translated : sanitize_title($translated),
+                    'value' => $runtime === false ? $baseKey : $runtime,
                     'original' => $translated,
                     'native' => $baseKey,
                     'source' => 'WordPress Core',
