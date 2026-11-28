@@ -9,6 +9,7 @@ class RewriteBaseLocalizer
     private const OPTION_PREFIX = 'rewrite-bases-internationalization_rewrite_bases_';
     private const RUNTIME_SCHEMA_OPTION = 'rewrite-bases-internationalization_runtime_schema';
     private const RUNTIME_SCHEMA_VERSION = '1';
+    private const RUNTIME_BASES_FINGERPRINT_OPTION = 'rewrite-bases-internationalization_runtime_bases_fingerprint';
     private const NONCE_ACTION = 'rewrite-bases-internationalization_update_option';
     private const NONCE_NAME = 'rewrite-bases-internationalization_nonce';
 
@@ -81,17 +82,28 @@ class RewriteBaseLocalizer
         global $wp_rewrite;
 
         $this->resolutions = [];
+        $effectiveBases = [];
         foreach ($this->bases as $key => $base) {
-            $wp_rewrite->{$base} = $this->getResolution($key)['value'];
+            $effectiveBases[$key] = $this->getResolution($key)['value'];
+            $wp_rewrite->{$base} = $effectiveBases[$key];
         }
 
         // Recompute Core's cached structures from the current bases.
         unset($wp_rewrite->author_structure, $wp_rewrite->search_structure, $wp_rewrite->comment_feed_structure);
 
-        if (get_option(self::RUNTIME_SCHEMA_OPTION) !== self::RUNTIME_SCHEMA_VERSION) {
-            // The marker must only describe rules after the stale rules have been invalidated.
-            delete_option('rewrite_rules');
-            update_option(self::RUNTIME_SCHEMA_OPTION, self::RUNTIME_SCHEMA_VERSION);
+        $runtimeBasesFingerprint = hash('sha256', (string) wp_json_encode($effectiveBases));
+        if (
+            get_option(self::RUNTIME_SCHEMA_OPTION) !== self::RUNTIME_SCHEMA_VERSION
+            || get_option(self::RUNTIME_BASES_FINGERPRINT_OPTION) !== $runtimeBasesFingerprint
+        ) {
+            $missing = new \stdClass();
+            $rulesWereMissing = get_option('rewrite_rules', $missing) === $missing;
+
+            // The state must only describe rules after stale rules have been invalidated.
+            if ($rulesWereMissing || delete_option('rewrite_rules')) {
+                update_option(self::RUNTIME_SCHEMA_OPTION, self::RUNTIME_SCHEMA_VERSION);
+                update_option(self::RUNTIME_BASES_FINGERPRINT_OPTION, $runtimeBasesFingerprint);
+            }
         }
     }
 
@@ -465,6 +477,7 @@ class RewriteBaseLocalizer
         }
 
         delete_option(self::RUNTIME_SCHEMA_OPTION);
+        delete_option(self::RUNTIME_BASES_FINGERPRINT_OPTION);
     }
 
     /**
