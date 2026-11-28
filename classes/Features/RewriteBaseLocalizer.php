@@ -96,15 +96,31 @@ class RewriteBaseLocalizer
             get_option(self::RUNTIME_SCHEMA_OPTION) !== self::RUNTIME_SCHEMA_VERSION
             || get_option(self::RUNTIME_BASES_FINGERPRINT_OPTION) !== $runtimeBasesFingerprint
         ) {
-            $missing = new \stdClass();
-            $rulesWereMissing = get_option('rewrite_rules', $missing) === $missing;
-
-            // The state must only describe rules after stale rules have been invalidated.
-            if ($rulesWereMissing || delete_option('rewrite_rules')) {
+            if ($this->invalidateRewriteRules()) {
                 update_option(self::RUNTIME_SCHEMA_OPTION, self::RUNTIME_SCHEMA_VERSION);
                 update_option(self::RUNTIME_BASES_FINGERPRINT_OPTION, $runtimeBasesFingerprint);
             }
         }
+    }
+
+    /**
+     * Confirm stale rewrite rules were removed or did not exist.
+     */
+    private function invalidateRewriteRules(): bool
+    {
+        global $wpdb;
+
+        if (delete_option('rewrite_rules')) {
+            return true;
+        }
+
+        // Core can cache the option as missing even when the database delete fails.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Check the database, not the option cache.
+        $optionId = $wpdb->get_var(
+            $wpdb->prepare("SELECT option_id FROM $wpdb->options WHERE option_name = %s", 'rewrite_rules')
+        );
+
+        return $optionId === null && $wpdb->last_error === '';
     }
 
     /**
