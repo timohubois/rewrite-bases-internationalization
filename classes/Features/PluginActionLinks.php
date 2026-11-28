@@ -25,7 +25,7 @@ final class PluginActionLinks
         array_unshift(
             $links,
             '<a href="options-permalink.php">'
-            . __('Permalinks Settings', 'rewrite-bases-internationalization')
+            . esc_html__('Permalinks Settings', 'rewrite-bases-internationalization')
             . '</a>'
         );
         return $links;
