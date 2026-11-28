@@ -41,6 +41,12 @@ composer php:lint
 
 Composer dependencies are development tools, not runtime requirements. To inspect Rector suggestions without applying them, run `composer rector:run -- --dry-run`.
 
+To check routing against real WordPress Core, activate the plugin on a disposable loopback site with pretty permalinks (without other routing plugins). Then run:
+
+```sh
+php tests/rewrite-routing.php /path/to/wp-load.php
+```
+
 For background on rewrite bases, see [Core ticket #1762](https://core.trac.wordpress.org/ticket/1762).
 
 ## License
