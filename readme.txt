@@ -4,7 +4,7 @@ Tags: permalinks, author, search, comments, pagination
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -113,6 +113,11 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/rewrite-ba
 
 == Changelog ==
 
+= 1.0.2 =
+* Fix routing for non-ASCII custom and translated bases.
+* Rebuild rewrite rules automatically when the effective bases change, including after a Site Language change.
+* Reject invalid submissions without changing the saved rewrite bases. Blank fields and `0` still use the defaults.
+
 = 1.0.1 =
 * Fix Comment-page Base to use the /base-2/ URL format.
 * Keep the native comment-page default in every language when the field is blank. Previously ignored saved custom values now take effect and can change existing comment URLs.
@@ -126,6 +131,9 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/rewrite-ba
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.2 =
+Saved bases are retained. If an existing base is invalid, the plugin uses its default and flags the stored value in Settings > Permalinks. Review affected links; no redirects are added.
 
 = 1.0.1 =
 The option name and saved values are unchanged; no migration is needed. Previously ignored custom Comment-page Base values now take effect and can change comment URLs. Blank defaults now follow Site Language, not the administrator's language. After updating, save Settings > Permalinks to rebuild rules and review links. No redirects are added.
