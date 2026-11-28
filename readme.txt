@@ -4,7 +4,7 @@ Tags: permalinks, author, search, comments, pagination
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -40,8 +40,8 @@ For background, see the [WordPress Rewrite API](https://developer.wordpress.org/
 1. Install the plugin through **Plugins > Add New**, or upload the plugin folder to /wp-content/plugins/rewrite-bases-internationalization/.
 2. Activate the plugin.
 3. Open **Settings > Permalinks** with an account allowed to manage the site's settings. Use a non-Plain permalink structure and ensure pretty permalinks already work on your server.
-4. In **Rewrite Bases**, enter the words you want to use, or leave fields blank for the defaults described below. Enter a base word or slug, not a full URL.
-5. Click **Save Changes**, then check author archives, search links, comment feeds and pagination. If old rules remain, save the Permalinks screen once more to rebuild them.
+4. In **Rewrite Bases**, enter the words you want to use, or leave fields blank for the defaults described below. Enter a base word or slug, not a full URL. If a base is invalid, none of the rewrite base settings are saved.
+5. Click **Save Changes**, then check author archives, search links, comment feeds and pagination.
 
 Requires WordPress 6.0 or later and PHP 8.0 or later.
 
@@ -61,7 +61,7 @@ Available defaults depend on the site's installed WordPress translations. Withou
 
 Comment-page Base is the exception: a blank field keeps WordPress's literal `comment-page` base in every language.
 
-The administrator's profile language does not affect these defaults. After changing **Settings > General > Site Language**, save **Settings > Permalinks** to rebuild the rules.
+The administrator's profile language does not affect these defaults. After changing **Settings > General > Site Language**, WordPress rebuilds the rewrite rules as needed when the effective bases change.
 
 Enter a custom value if you want a different term or a fixed base that does not follow translation defaults.
 
@@ -113,6 +113,11 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/rewrite-ba
 
 == Changelog ==
 
+= 1.0.2 =
+* Fix routing for non-ASCII bases and rebuild rules when effective bases change.
+* Reject invalid rewrite base settings without saving any of the submitted bases. Keep invalid legacy values in storage and use the default in their place.
+* Harden settings authorization, admin link output and fallback class loading.
+
 = 1.0.1 =
 * Fix Comment-page Base to use the /base-2/ URL format.
 * Keep the native comment-page default in every language when the field is blank. Previously ignored saved custom values now take effect and can change existing comment URLs.
@@ -126,6 +131,9 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/rewrite-ba
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.2 =
+Saved bases are kept. Rewrite rules rebuild as needed after updating; review existing links, especially those with non-ASCII bases. No redirects are added.
 
 = 1.0.1 =
 The option name and saved values are unchanged; no migration is needed. Previously ignored custom Comment-page Base values now take effect and can change comment URLs. Blank defaults now follow Site Language, not the administrator's language. After updating, save Settings > Permalinks to rebuild rules and review links. No redirects are added.
