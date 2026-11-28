@@ -7,6 +7,8 @@ defined('ABSPATH') || exit;
 class RewriteBaseLocalizer
 {
     private const OPTION_PREFIX = 'rewrite-bases-internationalization_rewrite_bases_';
+    private const RUNTIME_SCHEMA_VERSION = '1';
+    private const RUNTIME_BASES_FINGERPRINT_OPTION = 'rewrite-bases-internationalization_runtime_bases_fingerprint';
     private const NONCE_ACTION = 'rewrite-bases-internationalization_update_option';
     private const NONCE_NAME = 'rewrite-bases-internationalization_nonce';
 
@@ -70,12 +72,40 @@ class RewriteBaseLocalizer
     {
         global $wp_rewrite;
 
+        $effectiveBases = [];
         foreach ($this->bases as $key => $base) {
-            $wp_rewrite->{$base} = $this->getOption($key) ?: $this->getDefaultValue($key)['value'];
+            $custom = $this->deriveRuntimeBase($this->getOption($key));
+            $effectiveBases[$key] = $custom ?: $this->getDefaultValue($key)['value'];
+            $wp_rewrite->{$base} = $effectiveBases[$key];
         }
 
         // Recompute Core's cached structures from the current bases.
         unset($wp_rewrite->author_structure, $wp_rewrite->search_structure, $wp_rewrite->comment_feed_structure);
+
+        $fingerprint = hash('sha256', self::RUNTIME_SCHEMA_VERSION . ':' . wp_json_encode($effectiveBases));
+        if (get_option(self::RUNTIME_BASES_FINGERPRINT_OPTION) !== $fingerprint && $this->invalidateRewriteRules()) {
+            update_option(self::RUNTIME_BASES_FINGERPRINT_OPTION, $fingerprint);
+        }
+    }
+
+    /**
+     * Confirm stale rewrite rules were removed or did not exist.
+     */
+    private function invalidateRewriteRules(): bool
+    {
+        global $wpdb;
+
+        if (delete_option('rewrite_rules')) {
+            return true;
+        }
+
+        // Core can cache the option as missing even when the database delete fails.
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Check the database, not the option cache.
+        $optionId = $wpdb->get_var(
+            $wpdb->prepare("SELECT option_id FROM $wpdb->options WHERE option_name = %s", 'rewrite_rules')
+        );
+
+        return $optionId === null && $wpdb->last_error === '';
     }
 
     /**
@@ -103,31 +133,127 @@ class RewriteBaseLocalizer
     private function handlePostRequests(): void
     {
         // Verify the nonce before processing rewrite-base options.
-        if (!isset($_POST[self::NONCE_NAME])) {
+        if (!array_key_exists(self::NONCE_NAME, $_POST)) {
             return;
         }
 
-        $nonce = sanitize_text_field(wp_unslash($_POST[self::NONCE_NAME]));
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The value is type-checked and verified below.
+        $nonceValue = wp_unslash($_POST[self::NONCE_NAME]);
+        if (!is_string($nonceValue)) {
+            return;
+        }
+
+        $nonce = sanitize_text_field($nonceValue);
         if (!wp_verify_nonce($nonce, self::NONCE_ACTION)) {
             return;
         }
 
+        $submittedValues = [];
         foreach ($this->bases as $key => $base) {
             $optionName = self::OPTION_PREFIX . $key . '_base';
-            if (isset($_POST[$optionName])) {
-                $inputValue = sanitize_title(wp_unslash($_POST[$optionName]));
-
-                if (empty($inputValue)) {
-                    delete_option($optionName);
-                    continue;
-                }
-
-                update_option($optionName, $inputValue);
+            if (!array_key_exists($optionName, $_POST)) {
+                continue;
             }
+
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The value is type-checked and sanitized below.
+            $postedValue = wp_unslash($_POST[$optionName]);
+            if (!is_string($postedValue)) {
+                $this->addInvalidSettingsError();
+                return;
+            }
+
+            if ($this->isBlankInput($postedValue)) {
+                $submittedValues[$optionName] = null;
+                continue;
+            }
+
+            $inputValue = sanitize_title($postedValue);
+            if ($inputValue === '0') {
+                // Published versions treated this slug as an empty base.
+                $submittedValues[$optionName] = null;
+                continue;
+            }
+
+            if (
+                !is_string($inputValue)
+                || $inputValue === ''
+                || $this->deriveRuntimeBase($inputValue) === false
+            ) {
+                $this->addInvalidSettingsError();
+                return;
+            }
+
+            $submittedValues[$optionName] = $inputValue;
+        }
+
+        foreach ($submittedValues as $optionName => $inputValue) {
+            if ($inputValue === null) {
+                delete_option($optionName);
+                continue;
+            }
+
+            update_option($optionName, $inputValue);
         }
 
         // Apply saved values before WordPress rebuilds the permalink rules.
         $this->updateRewriteBases();
+    }
+
+    /**
+     * Add a settings error for malformed rewrite-base values.
+     */
+    private function addInvalidSettingsError(): void
+    {
+        add_settings_error(
+            self::OPTION_PREFIX . 'rewrite_bases',
+            self::OPTION_PREFIX . 'invalid_value',
+            __(
+                'Rewrite base settings were not saved because one or more values are invalid.',
+                'rewrite-bases-internationalization'
+            )
+        );
+    }
+
+    /**
+     * Determine whether a submitted value contains only whitespace.
+     *
+     * @param string $value Submitted value.
+     * @return bool Whether the value is blank.
+     */
+    private function isBlankInput(string $value): bool
+    {
+        return $value === '' || preg_match('/\A\s*\z/u', $value) === 1;
+    }
+
+    /**
+     * Decode and validate a stored rewrite base for use by WP_Rewrite.
+     *
+     * @param mixed $candidate Stored rewrite base candidate.
+     * @return string|false Decoded runtime base, or false when invalid.
+     */
+    private function deriveRuntimeBase(mixed $candidate): string|false
+    {
+        if (!is_string($candidate) || $candidate === '' || strlen($candidate) > 200) {
+            return false;
+        }
+
+        if (preg_match('/%(?![0-9A-Fa-f]{2})/', $candidate) === 1) {
+            return false;
+        }
+
+        $decoded = rawurldecode($candidate);
+        if (
+            $decoded === ''
+            || $decoded === '0'
+            || preg_match('//u', $decoded) !== 1
+            || str_contains($decoded, '%')
+            || preg_match('/[\p{C}\p{Z}]/u', $decoded) === 1
+            || preg_match('/[\x00-\x2C\x2E-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\x7F]/', $decoded) === 1
+        ) {
+            return false;
+        }
+
+        return $decoded;
     }
 
     /**
@@ -138,7 +264,7 @@ class RewriteBaseLocalizer
     private function registerSettingField(string $key): void
     {
         $optionName = self::OPTION_PREFIX . $key . '_base';
-        $label = ucfirst($key) . ' Base';
+        $label = $this->getFieldLabel($key);
 
         register_setting(
             'permalink',
@@ -189,6 +315,9 @@ class RewriteBaseLocalizer
         $key = $args['key'];
         $value = $this->getOption($key);
         $default = $this->getDefaultValue($key);
+        $invalidCustom = !in_array($value, [false, '', '0'], true) && $this->deriveRuntimeBase($value) === false;
+        $descriptionId = $optionName . '-description';
+        $warningId = $optionName . '-warning';
 
         $prefix = home_url('/' . $wp_rewrite->root);
         if ($key === 'author') {
@@ -200,8 +329,14 @@ class RewriteBaseLocalizer
 
         echo '<input type="text" id="' . esc_attr($optionName)
             . '" name="' . esc_attr($optionName)
-            . '" value="' . esc_attr($value)
-            . '" placeholder="' . esc_attr($default['value']) . '">';
+            . '" value="' . esc_attr(is_string($value) ? $value : '')
+            . '" placeholder="' . esc_attr($default['value']) . '"';
+        if ($invalidCustom) {
+            echo ' aria-invalid="true" aria-describedby="' . esc_attr($descriptionId . ' ' . $warningId) . '"';
+        } else {
+            echo ' aria-describedby="' . esc_attr($descriptionId) . '"';
+        }
+        echo '>';
 
         if ($key === 'page') {
             echo '<code>/2/</code>';
@@ -215,7 +350,7 @@ class RewriteBaseLocalizer
             echo '<code>/</code>';
         }
 
-        echo '<p class="description">';
+        echo '<p id="' . esc_attr($descriptionId) . '" class="description">';
         /* translators: 1: WordPress Core default value, 2: Internationalized value,
          * 3: Internationalized value (translation), 4: Original value, 5: Translation source
          */
@@ -232,18 +367,50 @@ class RewriteBaseLocalizer
             '<strong>' . esc_html($default['source']) . '</strong>',
         );
         echo '</p>';
+
+        if ($invalidCustom) {
+            echo '<div class="notice notice-warning inline"><p id="' . esc_attr($warningId) . '">';
+            printf(
+                /* translators: 1: Rewrite base field label, 2: Effective fallback value. */
+                esc_html__(
+                    'The stored value for %1$s is invalid. The effective fallback is "%2$s".',
+                    'rewrite-bases-internationalization'
+                ),
+                esc_html($this->getFieldLabel($key)),
+                esc_html($default['value'])
+            );
+            echo '</p></div>';
+        }
     }
 
     /**
-     * Get the option value for a specific key.
+     * Get the stored base without assuming legacy values have the correct type.
      *
-     * @param string $key The key for the option.
-     * @return string|bool The option value or false if not set.
+     * @param string $key Rewrite base key.
+     * @return mixed Stored option value, or false if it is not set.
      */
-    private function getOption(string $key): string|bool
+    private function getOption(string $key): mixed
     {
-        $optionName = self::OPTION_PREFIX . $key . '_base';
-        return get_option($optionName);
+        return get_option(self::OPTION_PREFIX . $key . '_base');
+    }
+
+    /**
+     * Get the localized field label.
+     *
+     * @param string $key Rewrite base key.
+     * @return string Localized field label.
+     */
+    private function getFieldLabel(string $key): string
+    {
+        $labels = [
+            'author' => __('Author Base', 'rewrite-bases-internationalization'),
+            'search' => __('Search Base', 'rewrite-bases-internationalization'),
+            'comments' => __('Comments Base', 'rewrite-bases-internationalization'),
+            'comment-page' => __('Comment Page Base', 'rewrite-bases-internationalization'),
+            'page' => __('Page Base', 'rewrite-bases-internationalization')
+        ];
+
+        return $labels[$key];
     }
 
     public function deleteOptions(): void
@@ -251,6 +418,8 @@ class RewriteBaseLocalizer
         foreach ($this->bases as $key => $base) {
             delete_option(self::OPTION_PREFIX . $key . '_base');
         }
+
+        delete_option(self::RUNTIME_BASES_FINGERPRINT_OPTION);
     }
 
     /**
@@ -283,8 +452,10 @@ class RewriteBaseLocalizer
 
             $defaults = [];
             foreach ($labels as $baseKey => $translated) {
+                $candidate = $baseKey === 'comment-page' ? $translated : sanitize_title($translated);
+                $runtime = $this->deriveRuntimeBase($candidate);
                 $defaults[$baseKey] = [
-                    'value' => $baseKey === 'comment-page' ? $translated : sanitize_title($translated),
+                    'value' => $runtime === false ? $baseKey : $runtime,
                     'original' => $translated,
                     'native' => $baseKey,
                     'source' => 'WordPress Core',

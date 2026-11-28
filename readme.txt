@@ -40,8 +40,8 @@ For background, see the [WordPress Rewrite API](https://developer.wordpress.org/
 1. Install the plugin through **Plugins > Add New**, or upload the plugin folder to /wp-content/plugins/rewrite-bases-internationalization/.
 2. Activate the plugin.
 3. Open **Settings > Permalinks** with an account allowed to manage the site's settings. Use a non-Plain permalink structure and ensure pretty permalinks already work on your server.
-4. In **Rewrite Bases**, enter the words you want to use, or leave fields blank for the defaults described below. Enter a base word or slug, not a full URL.
-5. Click **Save Changes**, then check author archives, search links, comment feeds and pagination. If old rules remain, save the Permalinks screen once more to rebuild them.
+4. In **Rewrite Bases**, enter the words you want to use, or leave fields blank for the defaults described below. Enter a base word or slug, not a full URL. If a base is invalid, none of the rewrite base settings are saved.
+5. Click **Save Changes**, then check author archives, search links, comment feeds and pagination.
 
 Requires WordPress 6.0 or later and PHP 8.0 or later.
 
@@ -61,7 +61,7 @@ Available defaults depend on the site's installed WordPress translations. Withou
 
 Comment-page Base is the exception: a blank field keeps WordPress's literal `comment-page` base in every language.
 
-The administrator's profile language does not affect these defaults. After changing **Settings > General > Site Language**, save **Settings > Permalinks** to rebuild the rules.
+The administrator's profile language does not affect these defaults. After changing **Settings > General > Site Language**, WordPress rebuilds the rewrite rules as needed when the effective bases change.
 
 Enter a custom value if you want a different term or a fixed base that does not follow translation defaults.
 
