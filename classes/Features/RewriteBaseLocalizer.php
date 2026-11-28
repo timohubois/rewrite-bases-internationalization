@@ -102,6 +102,10 @@ class RewriteBaseLocalizer
      */
     private function handlePostRequests(): void
     {
+        if (!current_user_can('manage_options')) {
+            return;
+        }
+
         // Verify the nonce before processing rewrite-base options.
         if (!isset($_POST[self::NONCE_NAME])) {
             return;
