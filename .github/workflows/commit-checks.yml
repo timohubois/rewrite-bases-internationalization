@@ -17,8 +17,6 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      COMPOSER_CACHE_DIR: /tmp/composer-cache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,13 +26,17 @@ jobs:
           php-version: '8.3'
           tools: composer:v2
           coverage: none
-      # Cache downloads, not executable vendor contents from another branch.
+      - name: Locate Composer package downloads
+        id: composer-cache
+        run: |
+          cache_dir=$(composer config cache-files-dir)
+          echo "dir=$cache_dir" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
         with:
-          path: ${{ env.COMPOSER_CACHE_DIR }}
-          key: ${{ runner.os }}-php-8.3-composer-${{ hashFiles('composer.lock') }}
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php-8.3-composer-files-${{ hashFiles('composer.lock') }}
           restore-keys: |
-            ${{ runner.os }}-php-8.3-composer-
+            ${{ runner.os }}-php-8.3-composer-files-
       - name: Validate Composer files
         run: composer validate --strict
       - name: Install Composer dependencies
